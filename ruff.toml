@@ -1,0 +1,7 @@
+line-length = 130
+target-version = "py312"
+extend-exclude = ["web"]
+
+[lint]
+# explicit, so a new ruff release cannot suddenly change what CI checks: pycodestyle errors + pyflakes
+select = ["E4", "E7", "E9", "F"]
