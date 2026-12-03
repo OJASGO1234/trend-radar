@@ -21,7 +21,9 @@ def main() -> int:
     if not os.environ.get("DATABASE_URL"):
         print("DATABASE_URL is not set (put it in .env)", file=sys.stderr)
         return 1
-    env = {**os.environ, "DBT_PROFILES_DIR": str(DBT_DIR)}
+    # dbt Core only: if the dbt-state plugin is ever installed (dbt-core 1.13 depends on it), keep it off,
+    # otherwise `dbt build` in a terminal opens a browser to sign in.
+    env = {**os.environ, "DBT_PROFILES_DIR": str(DBT_DIR), "RUN_CACHE_DISABLED": "true"}
     dbt = Path(sys.executable).with_name("dbt.exe" if os.name == "nt" else "dbt")
     return subprocess.call([str(dbt), *sys.argv[1:]], cwd=DBT_DIR, env=env)
 

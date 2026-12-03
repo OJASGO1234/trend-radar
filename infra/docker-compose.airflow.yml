@@ -25,6 +25,7 @@ services:
       AIRFLOW__SCHEDULER__PARSING_PROCESSES: "1"
       AIRFLOW__SCHEDULER__MIN_FILE_PROCESS_INTERVAL: "60"
       AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+      RUN_CACHE_DISABLED: "true"   # dbt Core only: never use the dbt State plugin / login
       # dbt: where the project/profile live, and where it may write (the repo mount is read-only)
       DBT_PROJECT_DIR: /opt/airflow/repo/dbt
       DBT_PROFILES_DIR: /opt/airflow/repo/dbt

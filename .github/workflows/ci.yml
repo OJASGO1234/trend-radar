@@ -7,6 +7,9 @@ on:
 permissions:
   contents: read
 
+env:
+  RUN_CACHE_DISABLED: "true"   # dbt Core only: no dbt State plugin / login
+
 jobs:
   lint-test:
     runs-on: ubuntu-latest
@@ -21,6 +24,8 @@ jobs:
           pip install -c infra/docker/constraints.txt
           -r requirements.txt -r requirements-api.txt -r requirements-dbt.txt -r requirements-dev.txt
       - run: ruff check .
+      - name: dbt State plugin must not be installed
+        run: "! pip show dbt-state"
       - name: pytest (SQL validator + checkpoint guard)
         run: python -m pytest tests -q
       - name: dbt parse (checks refs and YAML; never connects)

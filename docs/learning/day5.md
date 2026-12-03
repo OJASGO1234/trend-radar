@@ -63,3 +63,9 @@ docker compose --env-file .env -f infra/docker-compose.app.yml ps
 docker stats --no-stream
 docker compose --env-file .env -f infra/docker-compose.app.yml down
 ```
+
+## 7. Baad ka fix: `dbt build` browser login kyun maang raha tha
+**Wajah**: `.venv` mein `dbt-state` plugin pada tha (27 Nov 19:14 ko install hua; dbt-core 1.13 pre-release ise dependency maanta hai, hamara pinned 1.12.7 nahi, toh sabse sambhav yahi hai ki pehle 1.13 aaya aur downgrade par pip ne plugin nahi hataya). dbt-core har `dbt_*` naam ka installed module **khud load** karta hai, isliye bina kisi setting ke active tha.
+**Pehle kyun nahi dikha**: 27 Nov ke log mein bhi `dbt-state ... enabled` tha, par woh run bina terminal (non-interactive) ke tha, toh sirf `No credentials` warning deke aage badh gaya. Asli terminal (TTY) mein wahi plugin browser kholta hai.
+**Fix**: (1) plugin aur uske 15 saathi packages uninstall + `constraints.txt` se hataye, (2) guard `RUN_CACHE_DISABLED=true` (`dbt_cli.py`, Airflow compose, CI), (3) CI check ki `dbt-state` installed na ho. `DBT_ENGINE_MANAGE_STATE` use nahi kiya kyunki dbt-core 1.12 us par deprecation warning deta hai. Docker app images mein dbt hai hi nahi.
+**Sabak**: `pip uninstall`/downgrade dependencies ko saaf nahi karta; shak ho toh venv dobara banao. `pip show X` mein `Required-by:` khali = orphan ho sakta hai.
