@@ -1,10 +1,15 @@
-# The Airflow image build only needs requirements-dbt.txt. Keep everything else out of the context
-# (and above all keep secrets out: .env must never be sent to the build).
+# Build context for the Python images and the Airflow image (both use the repo root).
+# Above all: secrets must never be sent to the build.
+.env
+**/.env
+**/.env.*
 .venv/
 .git/
-.env
 .state/
 logs/
+web/
+tests/
+docs/
 dbt/target/
 dbt/logs/
 **/__pycache__/

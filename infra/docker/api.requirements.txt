@@ -1,0 +1,7 @@
+fastapi
+uvicorn
+sqlglot
+psycopg[binary]
+python-dotenv
+PyYAML
+requests

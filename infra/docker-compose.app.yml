@@ -1,0 +1,215 @@
+# The whole system in containers. Stop the other stacks (and Airflow) first: same ports.
+# Up:    docker compose --env-file .env -f infra/docker-compose.app.yml up -d --build --wait
+# Down:  docker compose --env-file .env -f infra/docker-compose.app.yml down      (add -v to wipe data)
+# UIs:   app http://localhost:8081   Grafana http://localhost:3000   Prometheus http://localhost:9090
+name: trend-radar-app
+
+x-stream: &stream          # settings shared by the producers and the sink
+  env_file: ../.env
+  restart: unless-stopped
+  stop_grace_period: 30s   # time to flush and commit on SIGTERM
+
+x-stream-env: &stream-env
+  KAFKA_BOOTSTRAP: kafka:29092      # INTERNAL listener
+  STATE_DIR: /app/.state
+  METRICS_ADDR: 0.0.0.0
+
+x-producer: &producer
+  <<: *stream
+  image: trend-radar-producers
+  mem_limit: 128m
+  depends_on:
+    kafka:
+      condition: service_healthy
+    kafka-init:
+      condition: service_completed_successfully
+
+# healthy = the process is up and serving /metrics
+x-metrics-check: &metrics-check
+  interval: 15s
+  timeout: 5s
+  retries: 5
+  start_period: 15s
+
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    mem_limit: 900m
+    restart: unless-stopped
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms512m"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_LISTENERS: "INTERNAL://:29092,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:29092"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      # small heap for the check itself, so it does not start a second 512 MB JVM
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+
+  kafka-init:
+    image: apache/kafka:3.9.0
+    mem_limit: 256m
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_HEAP_OPTS: "-Xmx128m -Xms64m"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for t in raw.bluesky raw.wikipedia raw.hackernews; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists \
+            --topic $$t --partitions 3 --replication-factor 1 \
+            --config retention.ms=259200000
+        done
+
+  bluesky:
+    <<: *producer
+    build: { context: .., dockerfile: infra/docker/producers.Dockerfile }
+    command: ["python", "-m", "streaming.producers.bluesky"]
+    environment: { <<: *stream-env, DATABASE_URL: "", DATABASE_URL_READONLY: "", GEMINI_API_KEY: "", YOUTUBE_API_KEY: "" }
+    volumes: ["bluesky-state:/app/.state"]
+    healthcheck:
+      <<: *metrics-check
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8001/metrics', timeout=3)"]
+
+  wikipedia:
+    <<: *producer
+    command: ["python", "-m", "streaming.producers.wikipedia"]
+    environment: { <<: *stream-env, DATABASE_URL: "", DATABASE_URL_READONLY: "", GEMINI_API_KEY: "", YOUTUBE_API_KEY: "" }
+    volumes: ["wikipedia-state:/app/.state"]
+    healthcheck:
+      <<: *metrics-check
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8002/metrics', timeout=3)"]
+
+  hackernews:
+    <<: *producer
+    command: ["python", "-m", "streaming.producers.hackernews"]
+    environment: { <<: *stream-env, DATABASE_URL: "", DATABASE_URL_READONLY: "", GEMINI_API_KEY: "", YOUTUBE_API_KEY: "" }
+    volumes: ["hackernews-state:/app/.state"]
+    healthcheck:
+      <<: *metrics-check
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8003/metrics', timeout=3)"]
+
+  db_sink:
+    <<: *stream
+    image: trend-radar-db-sink
+    build: { context: .., dockerfile: infra/docker/db_sink.Dockerfile }
+    mem_limit: 160m
+    depends_on:
+      kafka:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+    environment: { <<: *stream-env, DATABASE_URL_READONLY: "", GEMINI_API_KEY: "", YOUTUBE_API_KEY: "" }
+    healthcheck:
+      <<: *metrics-check
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8004/metrics', timeout=3)"]
+
+  api:
+    image: trend-radar-api
+    build: { context: .., dockerfile: infra/docker/api.Dockerfile }
+    mem_limit: 200m
+    restart: unless-stopped
+    env_file: ../.env
+    environment:
+      DATABASE_URL: ""        # the API only ever gets the read-only login
+      YOUTUBE_API_KEY: ""
+    healthcheck:
+      # deliberately does NOT touch the DB: a check every 15 s would keep Neon awake and burn compute hours
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/openapi.json', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  web:
+    image: trend-radar-web
+    build: { context: ../web }
+    mem_limit: 64m
+    restart: unless-stopped
+    ports: ["127.0.0.1:8081:8080"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    mem_limit: 300m
+    restart: unless-stopped
+    ports: ["127.0.0.1:9090:9090"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=3d
+      - --storage.tsdb.path=/prometheus
+    volumes:
+      - ./prometheus/prometheus.app.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      bluesky: { condition: service_healthy }
+      wikipedia: { condition: service_healthy }
+      hackernews: { condition: service_healthy }
+      db_sink: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    mem_limit: 250m
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: "Viewer"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/trend-radar.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  kafka-data:
+  bluesky-state:
+  wikipedia-state:
+  hackernews-state:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,7 @@
+confluent-kafka
+websockets
+requests
+psycopg[binary]
+python-dotenv
+PyYAML
+prometheus_client
