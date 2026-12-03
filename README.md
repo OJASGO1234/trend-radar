@@ -70,6 +70,7 @@ Latency and kept ratios come from one measurement session on a laptop, not a lon
 | The laptop's network froze for about 2 minutes; the consumer was dropped from its group and rejoined | The last batch was read again: **60 duplicates** | The primary key absorbed all of them. **0 loss** |
 | PowerShell added an invisible byte-order mark when setting a GitHub secret | The collector could not parse the connection string | The run log showed the odd character in front of the URL; the secret was set again without it |
 | The database password was rotated but the GitHub secret was not updated | The daily collector **failed for about 6 days** | Found through the freshness status on the dashboard. Lesson: a failing job needs an alert, not just a page someone has to open |
+| After that gap, a dbt test on falling view counts failed: one live stream had lost 0.53% of its views across 6 days | `dbt build` reported **1 error** (48 passed), though the drop looked like a normal YouTube correction | The data test caught it. Its 0.5% tolerance now applies per day between snapshots, so daily checks are unchanged |
 
 ## Quickstart
 

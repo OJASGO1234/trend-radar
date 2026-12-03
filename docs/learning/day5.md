@@ -69,3 +69,10 @@ docker compose --env-file .env -f infra/docker-compose.app.yml down
 **Pehle kyun nahi dikha**: 27 Nov ke log mein bhi `dbt-state ... enabled` tha, par woh run bina terminal (non-interactive) ke tha, toh sirf `No credentials` warning deke aage badh gaya. Asli terminal (TTY) mein wahi plugin browser kholta hai.
 **Fix**: (1) plugin aur uske 15 saathi packages uninstall + `constraints.txt` se hataye, (2) guard `RUN_CACHE_DISABLED=true` (`dbt_cli.py`, Airflow compose, CI), (3) CI check ki `dbt-state` installed na ho. `DBT_ENGINE_MANAGE_STATE` use nahi kiya kyunki dbt-core 1.12 us par deprecation warning deta hai. Docker app images mein dbt hai hi nahi.
 **Sabak**: `pip uninstall`/downgrade dependencies ko saaf nahi karta; shak ho toh venv dobara banao. `pip show X` mein `Required-by:` khali = orphan ho sakta hai.
+
+## 8. Baad ka fix: views wala dbt test collector gap ke baad fail hua
+**Kya hua**: `assert_no_large_negative_views_gained` ek LIVE stream (`O2zSY48xNww`) par fail hua: 27 Nov ko 541,706 views, 3 Dec ko 538,825, yaani -2,881 (0.53%). Limit flat 0.5% (2,709) thi.
+**Wajah**: limit ek din ke gap ke hisaab se socha tha, par collector 6 din fail raha, toh `views_gained` poore 6 din ka farak tha. Likes bhi gire the, isliye yeh YouTube ka correction lagta hai, pipeline bug nahi.
+**Fix**: `greatest(100, 0.005 * days_since_prev * previous_views)`. Is row ke liye limit ab ~16,251. Roz ke snapshot (`days_since_prev = 1`) par test pehle jitna hi strict hai. `severity: warn` nahi kiya, kyunki tab asli kharab data bhi pipeline nahi rokta.
+**Trade-off**: lambe gap ke baad test dheela ho jaata hai (30 din = 15%).
+**Sabak**: data test ke assumptions (yahan "snapshots roz aate hain") likho aur code mein dikhao.
